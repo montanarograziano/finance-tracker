@@ -1,4 +1,5 @@
 import {
+  Target,
   ArrowLeftRight,
   BarChart3,
   LayoutDashboard,
@@ -43,6 +44,7 @@ export function Layout() {
   const simulation: NavItem = { to: '/simulation', label: t('nav.simulation'), Icon: TrendingUp }
   const settings: NavItem = { to: '/settings', label: t('nav.settings'), Icon: Settings }
 
+  const planning = { to: '/planning', label: t('tools.plan'), Icon: Target }
   const sidebarLinks = [
     dashboard,
     transactions,
@@ -51,10 +53,11 @@ export function Layout() {
     categories,
     report,
     simulation,
+    planning,
     settings,
   ]
   const primaryTabs = [dashboard, transactions, report, simulation]
-  const moreLinks = [recurring, accounts, categories, settings]
+  const moreLinks = [planning, recurring, accounts, categories, settings]
 
   const isMoreActive = moreLinks.some(
     ({ to }) => location.pathname === to || location.pathname.startsWith(`${to}/`),

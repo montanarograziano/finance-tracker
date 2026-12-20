@@ -21,6 +21,7 @@ import { InsightsCard } from '../components/InsightsCard'
 import { MonthlyAveragesRow } from '../components/MonthlyAveragesRow'
 import { PeriodFilter, type PeriodValue } from '../components/PeriodFilter'
 import {
+  useActivity,
   useAccountBalances,
   useCategories,
   useNetWorthSeries,
@@ -38,16 +39,16 @@ import {
 } from '../lib/chartTheme'
 import { formatEur, formatPct, sumAmounts, tickEur } from '../lib/money'
 
-const pieLabel = ({ percent }: { percent?: unknown }) =>
-  formatPct(typeof percent === 'number' ? percent : 0)
+import { savingsRate, shiftMonths } from '../domain/planning'
+import { monthsBetween } from '../domain/aggregations'
 
 type SortCol = 'date' | 'description' | 'amount'
 
 export function DashboardPage() {
   const { t, i18n } = useTranslation()
-  const { data: accountBalances = [], isLoading } = useAccountBalances()
-  const { data: categories = [] } = useCategories()
-  const { data: worthData = [] } = useNetWorthSeries()
+  const { data: accountBalances = [], isLoading, isError } = useAccountBalances()
+  const { data: categories = [], isError: catError, isLoading: catLoading } = useCategories()
+  const { data: worthData = [], isError: worthError, isLoading: worthLoading } = useNetWorthSeries()
 
   const today = new Date()
   const [period, setPeriod] = useState<PeriodValue>({
@@ -76,25 +77,34 @@ export function DashboardPage() {
 
   const range = period.preset === 'custom' ? period.custom : rangeForPreset(period.preset, today)
 
-  const { data: transactions = [] } = useTransactions({
-    from: range.from,
-    to: range.to,
-    accountId: accountId || undefined,
-  })
-
-  // Full history (unfiltered) gives the month list shared with the Insights
-  // picker. Same query key as InsightsCard, so React Query dedupes the fetch.
-  const { data: allTx = [] } = useTransactions()
-  const expenseMonths = monthsWithExpenses(allTx)
-  const dashMonth = pickedMonth ?? expenseMonths[expenseMonths.length - 1] ?? null
-
+  const {
+    data: activity = [],
+    isLoading: activityLoading,
+    isError: activityError,
+  } = useActivity(accountId)
+  const inRange = (r: typeof range) => activity.filter((tx) => tx.date >= r.from && tx.date <= r.to)
+  const transactions = inRange(range)
+  const rate = savingsRate(transactions)
+  const previous = savingsRate(
+    inRange(
+      shiftMonths(range, -monthsBetween(range.from.slice(0, 7), range.to.slice(0, 7)).length),
+    ),
+  )
+  const expenseMonths = monthsWithExpenses(transactions)
+  const dashMonth = pickedMonth ?? expenseMonths.at(-1) ?? range.to.slice(0, 7)
+  const tickMonth = (m: string) =>
+    new Date(m + '-01T00:00:00').toLocaleDateString(locale, { month: 'short', year: '2-digit' })
   const selectedRange = dashMonth
     ? { from: `${dashMonth}-01`, to: lastDayOfMonth(dashMonth) }
     : null
 
-  const { data: monthTransactions = [], isLoading: isLoadingMonth } = useTransactions(
-    selectedRange ?? {},
-    { enabled: !!dashMonth },
+  const {
+    data: monthTransactions = [],
+    isLoading: isLoadingMonth,
+    isError: monthError,
+  } = useTransactions(
+    { ...selectedRange, accountId: accountId || undefined },
+    { enabled: detailOpen && !!dashMonth },
   )
 
   useEffect(() => {
@@ -108,27 +118,37 @@ export function DashboardPage() {
   const categoryColor = new Map(categories.map((c) => [c.id, c.color]))
   const categoryIcon = new Map(categories.map((c) => [c.id, c.icon]))
 
-  const pieData = expensesByCategory(transactions).map((entry) => ({
-    name: categoryName.get(entry.categoryId) ?? t('common.uncategorized'),
-    value: entry.total,
-    color: categoryColor.get(entry.categoryId) ?? '#6b7280',
-  }))
-  const monthlyData = incomeVsExpenseByMonth(transactions)
-  const totalExpenses = sumAmounts(pieData.map((d) => d.value))
-  const totalIncome = sumAmounts(monthlyData.map((m) => m.income))
-  // The bar spans the last 12 months of full history (not the period filter),
-  // so the picked month always has a bar for its highlight to land on.
-  const barData = incomeVsExpenseByMonth(allTx).slice(-12)
-
-  const monthPieData = dashMonth
-    ? expensesByCategory(monthTransactions).map((entry) => ({
-        name: categoryName.get(entry.categoryId) ?? t('common.uncategorized'),
-        value: entry.total,
-        color: categoryColor.get(entry.categoryId) ?? '#6b7280',
-      }))
-    : []
-  const monthTotalExpenses = sumAmounts(monthPieData.map((d) => d.value))
-
+  const barData = incomeVsExpenseByMonth(transactions)
+  const totalExpenses = sumAmounts(barData.map((m) => m.expense))
+  const totalIncome = sumAmounts(barData.map((m) => m.income))
+  const byCategory = expensesByCategory(activity.filter((row) => row.date.startsWith(dashMonth)))
+  const total = sumAmounts(byCategory.map((e) => e.total))
+  const top = byCategory.slice(0, 5)
+  if (byCategory.length > 5)
+    top.push({ categoryId: 'other', total: sumAmounts(byCategory.slice(5).map((e) => e.total)) })
+  const categoryList = (rows: typeof top) => (
+    <ul>
+      {rows.map(({ categoryId: id, total: amount }) => (
+        <li key={id}>
+          <a
+            className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline"
+            href={'#/transactions?month=' + dashMonth + '&account=' + accountId + '&category=' + id}
+          >
+            <span
+              className="size-2 rounded-full"
+              style={{ backgroundColor: categoryColor.get(id) ?? '#8993a2' }}
+            />
+            <span className="flex-1 truncate">
+              {categoryName.get(id) ?? t('common.uncategorized')}
+            </span>
+            <span className="money-blur">
+              {formatEur(amount)} · {formatPct(amount / total)}
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  )
   const handleSort = (col: SortCol) => {
     if (col === sortCol) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
     else {
@@ -155,7 +175,17 @@ export function DashboardPage() {
     }
   }
 
-  if (isLoading) return <p className="text-slate-500 dark:text-slate-400">{t('common.loading')}</p>
+  if (isError || catError || activityError || worthError)
+    return (
+      <div role="alert">
+        {t('tools.loadError')}{' '}
+        <button className="btn-secondary" onClick={() => location.reload()}>
+          {t('tools.retry')}
+        </button>
+      </div>
+    )
+  if (isLoading || catLoading || activityLoading || worthLoading)
+    return <p className="text-slate-500 dark:text-slate-400">{t('common.loading')}</p>
 
   // Fresh account with no data yet: confirm the signup worked and point
   // to the first useful actions instead of showing empty charts.
@@ -189,21 +219,55 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold tracking-tight">{t('dashboard.title')}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-semibold tracking-tight">{t('dashboard.title')}</h1>
+        <div className="flex gap-2">
+          <a className="btn-primary" href="#/transactions?new=1">
+            + {t('transactions.newButton')}
+          </a>
+          {[-1, 1].map((n) => (
+            <button
+              key={n}
+              aria-label={n < 0 ? t('tools.prev') : t('tools.next')}
+              className="btn-secondary min-h-11 min-w-11 px-2"
+              onClick={() => {
+                setPeriod({
+                  preset: 'custom',
+                  custom: shiftMonths({ from: range.from, to: range.from }, n),
+                })
+                setPickedMonth(null)
+                setDetailOpen(false)
+              }}
+            >
+              {n < 0 ? '←' : '→'}
+            </button>
+          ))}
+        </div>
+      </div>
       <PeriodFilter
         value={period}
-        onChange={setPeriod}
+        onChange={(v) => {
+          setPickedMonth(null)
+          setDetailOpen(false)
+          setPeriod(v)
+        }}
         accounts={accountBalances}
         accountId={accountId}
-        onAccountChange={setAccountId}
+        onAccountChange={(id) => {
+          setPickedMonth(null)
+          setDetailOpen(false)
+          setAccountId(id)
+        }}
       />
 
       {/* Mobile: one card with three label/value rows. md+: three separate cards with icons. */}
       <div className="card divide-y divide-slate-100 px-4 dark:divide-slate-800 md:grid md:grid-cols-3 md:gap-4 md:divide-y-0 md:border-none md:bg-transparent md:px-0 md:shadow-none dark:md:bg-transparent">
         <div className="flex items-center justify-between gap-3 py-3 md:card md:items-start md:p-5">
           <div className="flex flex-1 items-center justify-between gap-3 md:block">
-            <p className="kpi-label">{t('dashboard.netWorth')}</p>
-            <p className="money-blur text-lg font-semibold tracking-tight md:mt-1 md:text-2xl">
+            <p className="kpi-label">
+              {t('dashboard.netWorth')} · {t('tools.global')}
+            </p>
+            <p className="money-blur text-xl font-bold tracking-tight md:mt-1 md:text-3xl">
               {formatEur(worth)}
             </p>
           </div>
@@ -246,9 +310,20 @@ export function DashboardPage() {
 
       <MonthlyAveragesRow averages={monthlyAverages(transactions, range, today)} />
 
+      <div className="card flex flex-wrap items-baseline gap-3 p-4">
+        <h2>{t('tools.rate')}</h2>
+        <strong className="money-blur text-xl">{rate === null ? '—' : formatPct(rate)}</strong>
+        <span className="text-sm">
+          {t('tools.previous')}{' '}
+          <span className="money-blur">{previous === null ? '—' : formatPct(previous)}</span>
+        </span>
+      </div>
       <InsightsCard
+        accountId={accountId}
         month={dashMonth}
         onMonthChange={(m) => {
+          if (m < range.from.slice(0, 7) || m > range.to.slice(0, 7))
+            setPeriod({ preset: 'custom', custom: { from: m + '-01', to: lastDayOfMonth(m) } })
           setPickedMonth(m)
           setDetailOpen(true)
         }}
@@ -256,97 +331,23 @@ export function DashboardPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="card p-5">
-          <h2 className="mb-3 font-semibold tracking-tight">{t('dashboard.netWorthChart')}</h2>
-          <div className="money-blur">
-            <ResponsiveContainer width="100%" height={250}>
-              <LineChart data={worthData}>
-                <CartesianGrid strokeDasharray="3 3" stroke={CHART.grid} vertical={false} />
-                <XAxis dataKey="month" tick={chartTick} axisLine={false} tickLine={false} />
-                <YAxis
-                  width={60}
-                  tickFormatter={tickEur}
-                  tick={chartTick}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  formatter={(v) => formatEur(Number(v))}
-                  contentStyle={tooltipContentStyle}
-                  labelStyle={tooltipLabelStyle}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="value"
-                  stroke={CHART.line}
-                  strokeWidth={2}
-                  name={t('dashboard.patrimony')}
-                  dot={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-
-        <section className="card p-5">
           <h2 className="mb-3 font-semibold tracking-tight">
-            {t('dashboard.expensesByCategory')}
-            {dashMonth && (
-              <span className="ml-2 text-xs font-normal text-slate-400 dark:text-slate-500">
-                {formatMonth(dashMonth)}
-              </span>
-            )}
+            {t('dashboard.netWorthChart')} · {t('tools.global')}
           </h2>
-          {monthPieData.length === 0 ? (
-            <p className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
-              {t('dashboard.noExpenses')}
-            </p>
+          {!worthData.length ? (
+            <p>{t('tools.empty')}</p>
           ) : (
             <div className="money-blur">
               <ResponsiveContainer width="100%" height={250}>
-                <PieChart>
-                  <Pie
-                    data={monthPieData}
-                    dataKey="value"
-                    nameKey="name"
-                    label={pieLabel}
-                    innerRadius="55%"
-                    paddingAngle={2}
-                    stroke="none"
-                  >
-                    {monthPieData.map((entry) => (
-                      <Cell key={entry.name} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    formatter={(v) => {
-                      const value = Number(v)
-                      return monthTotalExpenses > 0
-                        ? `${formatEur(value)} · ${formatPct(value / monthTotalExpenses)}`
-                        : formatEur(value)
-                    }}
-                    contentStyle={tooltipContentStyle}
-                    labelStyle={tooltipLabelStyle}
-                  />
-                  <Legend wrapperStyle={legendStyle} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </section>
-
-        <div className="lg:col-span-2 space-y-4">
-          <section className="card p-5">
-            <h2 className="mb-3 font-semibold tracking-tight">
-              {t('dashboard.incomeVsExpense')}
-              <span className="ml-2 text-xs font-normal text-slate-400 dark:text-slate-500">
-                {t('dashboard.clickBarForDetails')}
-              </span>
-            </h2>
-            <div className="money-blur">
-              <ResponsiveContainer width="100%" height={250}>
-                <BarChart data={barData} style={{ cursor: 'pointer' }} onClick={handleBarClick}>
+                <LineChart data={worthData}>
                   <CartesianGrid strokeDasharray="3 3" stroke={CHART.grid} vertical={false} />
-                  <XAxis dataKey="month" tick={chartTick} axisLine={false} tickLine={false} />
+                  <XAxis
+                    dataKey="month"
+                    tickFormatter={tickMonth}
+                    tick={chartTick}
+                    axisLine={false}
+                    tickLine={false}
+                  />
                   <YAxis
                     width={60}
                     tickFormatter={tickEur}
@@ -358,28 +359,144 @@ export function DashboardPage() {
                     formatter={(v) => formatEur(Number(v))}
                     contentStyle={tooltipContentStyle}
                     labelStyle={tooltipLabelStyle}
-                    cursor={{ fill: 'var(--chart-grid)', opacity: 0.4 }}
                   />
-                  <Legend wrapperStyle={legendStyle} />
-                  <Bar dataKey="income" name={t('averages.income')} radius={[4, 4, 0, 0]}>
-                    {barData.map((entry) => (
-                      <Cell
-                        key={entry.month}
-                        fill={dashMonth === entry.month ? CHART.incomeActive : CHART.income}
-                      />
-                    ))}
-                  </Bar>
-                  <Bar dataKey="expense" name={t('averages.expense')} radius={[4, 4, 0, 0]}>
-                    {barData.map((entry) => (
-                      <Cell
-                        key={entry.month}
-                        fill={dashMonth === entry.month ? CHART.expenseActive : CHART.expense}
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
+                  <Line
+                    type="monotone"
+                    dataKey="value"
+                    stroke={CHART.line}
+                    strokeWidth={2}
+                    name={t('dashboard.patrimony')}
+                    dot={worthData.length === 1}
+                  />
+                </LineChart>
               </ResponsiveContainer>
             </div>
+          )}
+        </section>
+
+        <section className="card p-5">
+          <h2 className="mb-3 font-semibold tracking-tight">
+            {t('dashboard.expensesByCategory')}
+            {dashMonth && (
+              <span className="ml-2 text-xs font-normal text-slate-600 dark:text-slate-400">
+                {formatMonth(dashMonth)}
+              </span>
+            )}
+          </h2>
+          {!total ? (
+            <p>{t('dashboard.noExpenses')}</p>
+          ) : (
+            <>
+              <div className="money-blur">
+                <ResponsiveContainer width="100%" height={170}>
+                  <PieChart>
+                    <Pie
+                      data={top}
+                      dataKey="total"
+                      nameKey="categoryId"
+                      innerRadius="68%"
+                      paddingAngle={2}
+                      stroke="none"
+                    >
+                      {top.map((e) => (
+                        <Cell
+                          key={e.categoryId}
+                          fill={categoryColor.get(e.categoryId) ?? '#8993a2'}
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      formatter={(v, name) => [
+                        formatEur(Number(v)),
+                        categoryName.get(String(name)) ?? t('tools.other'),
+                      ]}
+                      contentStyle={tooltipContentStyle}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              {categoryList(byCategory.slice(0, 5))}
+              {byCategory.length > 5 && (
+                <details>
+                  <summary className="cursor-pointer text-sm">
+                    {t('tools.other')}{' '}
+                    <span className="money-blur">
+                      {formatEur(top[5].total)} · {formatPct(top[5].total / total)}
+                    </span>
+                  </summary>
+                  {categoryList(byCategory.slice(5))}
+                </details>
+              )}
+            </>
+          )}
+        </section>
+
+        <div className="lg:col-span-2 space-y-4">
+          <section className="card p-5">
+            <h2 className="mb-3 font-semibold tracking-tight">
+              {t('dashboard.incomeVsExpense')}
+              <span className="ml-2 text-xs font-normal text-slate-600 dark:text-slate-400">
+                {t('dashboard.clickBarForDetails')}
+              </span>
+            </h2>
+            {barData.length === 0 ? (
+              <p>{t('tools.empty')}</p>
+            ) : (
+              <div className="money-blur">
+                <ResponsiveContainer width="100%" height={250}>
+                  <BarChart data={barData} style={{ cursor: 'pointer' }} onClick={handleBarClick}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={CHART.grid} vertical={false} />
+                    <XAxis
+                      dataKey="month"
+                      tickFormatter={tickMonth}
+                      tick={chartTick}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      width={60}
+                      tickFormatter={tickEur}
+                      tick={chartTick}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <Tooltip
+                      formatter={(v) => formatEur(Number(v))}
+                      contentStyle={tooltipContentStyle}
+                      labelStyle={tooltipLabelStyle}
+                      cursor={{ fill: 'var(--chart-grid)', opacity: 0.4 }}
+                    />
+                    <Legend wrapperStyle={legendStyle} />
+                    <Bar
+                      fill={CHART.income}
+                      dataKey="income"
+                      name={t('averages.income')}
+                      radius={[4, 4, 0, 0]}
+                    >
+                      {barData.map((entry) => (
+                        <Cell
+                          key={entry.month}
+                          fill={dashMonth === entry.month ? CHART.incomeActive : CHART.income}
+                        />
+                      ))}
+                    </Bar>
+                    <Bar
+                      fill={CHART.expense}
+                      dataKey="expense"
+                      name={t('averages.expense')}
+                      radius={[4, 4, 0, 0]}
+                    >
+                      {barData.map((entry) => (
+                        <Cell
+                          key={entry.month}
+                          fill={dashMonth === entry.month ? CHART.expenseActive : CHART.expense}
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </section>
 
           {detailOpen && dashMonth && (
@@ -395,54 +512,21 @@ export function DashboardPage() {
                 </button>
               </div>
 
-              {isLoadingMonth ? (
+              {monthError ? (
+                <p role="alert">{t('tools.loadError')}</p>
+              ) : isLoadingMonth ? (
                 <p className="text-sm text-slate-500 dark:text-slate-400">{t('common.loading')}</p>
               ) : (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   <div>
-                    <p className="mb-2 text-xs uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                    <p className="mb-2 text-xs uppercase tracking-wide text-slate-600 dark:text-slate-400">
                       {t('dashboard.expensesByCategory')}
                     </p>
-                    {monthPieData.length === 0 ? (
-                      <p className="text-sm text-slate-500 dark:text-slate-400">
-                        {t('dashboard.noExpenses')}
-                      </p>
-                    ) : (
-                      <div className="money-blur">
-                        <ResponsiveContainer width="100%" height={200}>
-                          <PieChart>
-                            <Pie
-                              data={monthPieData}
-                              dataKey="value"
-                              nameKey="name"
-                              label={pieLabel}
-                              innerRadius="55%"
-                              paddingAngle={2}
-                              stroke="none"
-                            >
-                              {monthPieData.map((entry) => (
-                                <Cell key={entry.name} fill={entry.color} />
-                              ))}
-                            </Pie>
-                            <Tooltip
-                              formatter={(v) => {
-                                const value = Number(v)
-                                return monthTotalExpenses > 0
-                                  ? `${formatEur(value)} · ${formatPct(value / monthTotalExpenses)}`
-                                  : formatEur(value)
-                              }}
-                              contentStyle={tooltipContentStyle}
-                              labelStyle={tooltipLabelStyle}
-                            />
-                            <Legend wrapperStyle={legendStyle} />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      </div>
-                    )}
+                    {categoryList(byCategory)}
                   </div>
 
                   <div>
-                    <div className="mb-1 flex items-center text-xs font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    <div className="mb-1 flex items-center text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       <button
                         onClick={() => handleSort('date')}
                         className={`w-24 shrink-0 text-left transition-colors hover:text-slate-600 dark:hover:text-slate-300 ${sortCol === 'date' ? 'font-semibold text-slate-700 dark:text-slate-200' : ''}`}
@@ -475,12 +559,12 @@ export function DashboardPage() {
                             className="flex items-center justify-between gap-2 border-b border-slate-100 py-1.5 text-sm last:border-0 dark:border-slate-800"
                           >
                             <div className="min-w-0 truncate">
-                              <span className="mr-1.5 text-xs text-slate-400 dark:text-slate-500">
+                              <span className="mr-1.5 text-xs text-slate-600 dark:text-slate-400">
                                 {tx.date}
                               </span>
                               <span className="font-medium">{tx.description}</span>
                               {name && (
-                                <span className="ml-1 text-xs text-slate-400 dark:text-slate-500">
+                                <span className="ml-1 text-xs text-slate-600 dark:text-slate-400">
                                   · {icon ? `${icon} ` : ''}
                                   {name}
                                 </span>

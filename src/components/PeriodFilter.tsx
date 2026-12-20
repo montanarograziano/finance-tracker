@@ -1,11 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { Account } from '../lib/types'
-import { isoDate, type DateRange, type PeriodPreset } from '../domain/filters'
-
-function lastDayOfMonth(yyyyMM: string): string {
-  const [y, m] = yyyyMM.split('-').map(Number)
-  return isoDate(new Date(y, m, 0))
-}
+import { lastDayOfMonth, type DateRange, type PeriodPreset } from '../domain/filters'
 
 export interface PeriodValue {
   preset: PeriodPreset | 'custom'
@@ -53,6 +48,7 @@ export function PeriodFilter({ value, onChange, accounts, accountId, onAccountCh
             type="month"
             value={value.custom.from.slice(0, 7)}
             onChange={(e) => {
+              if (!e.target.value) return
               const newFrom = `${e.target.value}-01`
               const newTo =
                 e.target.value > value.custom.to.slice(0, 7)
@@ -69,6 +65,7 @@ export function PeriodFilter({ value, onChange, accounts, accountId, onAccountCh
             min={value.custom.from.slice(0, 7)}
             value={value.custom.to.slice(0, 7)}
             onChange={(e) =>
+              e.target.value &&
               onChange({
                 ...value,
                 custom: { ...value.custom, to: lastDayOfMonth(e.target.value) },

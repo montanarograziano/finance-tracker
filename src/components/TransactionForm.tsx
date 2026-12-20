@@ -1,18 +1,29 @@
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TransactionInput } from '../data/transactions'
+import { SearchSelect } from './SearchSelect'
 import { isoDate } from '../domain/filters'
 import type { Account, Category, Transaction, TransactionType } from '../lib/types'
 
 interface Props {
+  saving?: boolean
   accounts: Account[]
   categories: Category[]
+  matches?: { label: string; category_id: string | null }[]
   initial?: Transaction
   onSubmit: (input: TransactionInput) => void
   onCancel: () => void
 }
 
-export function TransactionForm({ accounts, categories, initial, onSubmit, onCancel }: Props) {
+export function TransactionForm({
+  accounts,
+  categories,
+  matches = [],
+  saving,
+  initial,
+  onSubmit,
+  onCancel,
+}: Props) {
   const { t } = useTranslation()
 
   const typeLabels: { value: TransactionType; label: string }[] = [
@@ -31,8 +42,17 @@ export function TransactionForm({ accounts, categories, initial, onSubmit, onCan
   const [tags, setTags] = useState(initial?.tags.join(', ') ?? '')
   const [error, setError] = useState<string | null>(null)
 
+  const [manual, setManual] = useState(!!initial)
   const typeCategories = categories.filter((c) => c.type === type)
 
+  const suggested = matches
+    .filter(
+      (m) =>
+        description.toLowerCase().includes(m.label.toLowerCase()) &&
+        typeCategories.some((c) => c.id === m.category_id),
+    )
+    .sort((a, b) => b.label.length - a.label.length)[0]?.category_id
+  const chosen = manual ? categoryId : (suggested ?? '')
   const onFormSubmit = (e: FormEvent) => {
     e.preventDefault()
     setError(null)
@@ -45,13 +65,13 @@ export function TransactionForm({ accounts, categories, initial, onSubmit, onCan
       setError(t('transactionForm.errorTransfer'))
       return
     }
-    if (type !== 'transfer' && !categoryId) {
+    if (type !== 'transfer' && !chosen) {
       setError(t('transactionForm.errorCategory'))
       return
     }
     onSubmit({
       account_id: accountId,
-      category_id: type === 'transfer' ? null : categoryId,
+      category_id: type === 'transfer' ? null : chosen,
       type,
       amount: parsedAmount,
       date,
@@ -67,6 +87,7 @@ export function TransactionForm({ accounts, categories, initial, onSubmit, onCan
 
   const selectType = (next: TransactionType) => {
     setType(next)
+    setManual(false)
     setCategoryId('')
     setTransferTo('')
     setError(null)
@@ -123,62 +144,37 @@ export function TransactionForm({ accounts, categories, initial, onSubmit, onCan
         </div>
       </div>
 
-      <div className="flex gap-3">
-        <div className="flex-1">
-          <label htmlFor="tx-account" className="form-label">
-            {type === 'transfer' ? t('transactionForm.fromAccount') : t('transactionForm.account')}
-          </label>
-          <select
-            id="tx-account"
-            value={accountId}
-            onChange={(e) => setAccountId(e.target.value)}
-            className="input"
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <SearchSelect
+          showLabel
+          items={accounts}
+          label={
+            type === 'transfer' ? t('transactionForm.fromAccount') : t('transactionForm.account')
+          }
+          value={accountId}
+          onChange={setAccountId}
+        />
         {type === 'transfer' ? (
-          <div className="flex-1">
-            <label htmlFor="tx-transfer-to" className="form-label">
-              {t('transactionForm.toAccount')}
-            </label>
-            <select
-              id="tx-transfer-to"
-              value={transferTo}
-              onChange={(e) => setTransferTo(e.target.value)}
-              className="input"
-            >
-              <option value="">{t('transactionForm.selectPlaceholder')}</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SearchSelect
+            showLabel
+            items={accounts}
+            label={t('transactionForm.toAccount')}
+            value={transferTo}
+            onChange={setTransferTo}
+            all={t('transactionForm.selectPlaceholder')}
+          />
         ) : (
-          <div className="flex-1">
-            <label htmlFor="tx-category" className="form-label">
-              {t('transactionForm.category')}
-            </label>
-            <select
-              id="tx-category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="input"
-            >
-              <option value="">{t('transactionForm.selectPlaceholder')}</option>
-              {typeCategories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.icon} {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SearchSelect
+            showLabel
+            items={typeCategories.map((c) => ({ id: c.id, name: c.icon + ' ' + c.name }))}
+            label={t('transactionForm.category')}
+            value={chosen}
+            onChange={(id) => {
+              setManual(true)
+              setCategoryId(id)
+            }}
+            all={t('transactionForm.selectPlaceholder')}
+          />
         )}
       </div>
 
@@ -223,7 +219,7 @@ export function TransactionForm({ accounts, categories, initial, onSubmit, onCan
       {error && <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
 
       <div className="flex gap-2">
-        <button type="submit" className="btn-primary">
+        <button disabled={saving} type="submit" className="btn-primary">
           {t('transactionForm.save')}
         </button>
         <button type="button" onClick={onCancel} className="btn-secondary">

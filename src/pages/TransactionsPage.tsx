@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ExpenseSlider } from '../components/ExpenseSlider'
-import { ImportTransactions } from '../components/ImportTransactions'
+
 import { TransactionForm } from '../components/TransactionForm'
 import type { TransactionInput } from '../data/transactions'
 import {
+  useRestoreTransaction,
+  useCategorize,
   useAccounts,
   useCategories,
   useCreateRecurringException,
@@ -15,40 +17,108 @@ import {
 } from '../data/hooks'
 import { runningExpenseTotals } from '../domain/aggregations'
 import { signedAmount } from '../domain/balances'
-import { filterTransactions, isoDate, rangeForPreset, type PeriodPreset } from '../domain/filters'
+import {
+  filterTransactions,
+  isoDate,
+  lastDayOfMonth,
+  rangeForPreset,
+  type PeriodPreset,
+} from '../domain/filters'
 
-function lastDayOfMonth(yyyyMM: string): string {
-  const [y, m] = yyyyMM.split('-').map(Number)
-  return isoDate(new Date(y, m, 0))
-}
+import { shiftMonths } from '../domain/planning'
+import { useAuth } from '../auth/useAuth'
+import { usePlans } from '../data/plans'
+import { SearchSelect } from '../components/SearchSelect'
 import { formatEur } from '../lib/money'
 import type { Transaction, TransactionType } from '../lib/types'
 
+const ImportTransactions = lazy(() =>
+  import('../components/ImportTransactions').then((m) => ({ default: m.ImportTransactions })),
+)
 type PresetChoice = PeriodPreset | 'all' | 'custom'
 
 export function TransactionsPage() {
   const { t } = useTranslation()
-  const { data: accounts = [] } = useAccounts()
-  const { data: categories = [] } = useCategories()
+  const { data: accounts = [], isError: accountError, isLoading: accountLoading } = useAccounts()
+  const {
+    data: categories = [],
+    isError: categoryError,
+    isLoading: categoryLoading,
+  } = useCategories()
   const createTransaction = useCreateTransaction()
   const updateTransaction = useUpdateTransaction()
   const deleteTransaction = useDeleteTransaction()
   const createRecurringException = useCreateRecurringException()
 
+  const key = 'filters:' + useAuth().session?.user.id
+  const plans = usePlans()
+  const restore = useRestoreTransaction()
+  const bulk = useCategorize()
+  const [deleted, setDeleted] = useState<Transaction | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const [page, setPage] = useState(0)
+  const [params] = useState(() => {
+    const q = new URLSearchParams(location.hash.split('?')[1])
+    if (q.has('month') || q.has('new')) return q
+    try {
+      return new URLSearchParams(sessionStorage.getItem(key) ?? '')
+    } catch {
+      return q
+    }
+  })
+  const month = params.get('month') ?? ''
+  const drill = /^[0-9]{4}-(0[1-9]|1[012])$/.test(month)
   const today = new Date()
-  const [preset, setPreset] = useState<PresetChoice>('current-month')
-  const [customFrom, setCustomFrom] = useState(() =>
-    isoDate(new Date(today.getFullYear(), today.getMonth(), 1)),
+  const saved = params.get('preset')
+  const [preset, setPreset] = useState<PresetChoice>(
+    drill
+      ? 'custom'
+      : saved === 'custom' ||
+          saved === 'all' ||
+          saved === 'last-3-months' ||
+          saved === 'current-year'
+        ? saved
+        : 'current-month',
   )
-  const [customTo, setCustomTo] = useState(() => isoDate(today))
-  const [accountId, setAccountId] = useState('')
-  const [categoryId, setCategoryId] = useState('')
-  const [type, setType] = useState<'' | TransactionType>('')
+  const [customFrom, setCustomFrom] = useState(() =>
+    drill
+      ? month + '-01'
+      : params.get('from') || isoDate(new Date(today.getFullYear(), today.getMonth(), 1)),
+  )
+  const [customTo, setCustomTo] = useState(() =>
+    drill ? lastDayOfMonth(month) : params.get('to') || isoDate(today),
+  )
+  const [accountId, setAccountId] = useState(() => {
+    const id = params.get('account') ?? ''
+    return /^[a-f0-9-]{36}$/i.test(id) ? id : ''
+  })
+  const [categoryId, setCategoryId] = useState(params.get('category') ?? '')
+  const savedType = params.get('type')
+  const [type, setType] = useState<'' | TransactionType>(
+    savedType === 'expense' || savedType === 'income' || savedType === 'transfer' ? savedType : '',
+  )
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<Transaction | null>(null)
-  const [showForm, setShowForm] = useState(false)
+  const [showForm, setShowForm] = useState(params.has('new'))
   const [showImport, setShowImport] = useState(false)
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        key,
+        new URLSearchParams({
+          preset,
+          account: accountId,
+          category: categoryId,
+          type,
+          from: customFrom,
+          to: customTo,
+        }).toString(),
+      )
+    } catch {
+      /* Storage is optional. */
+    }
+  }, [key, preset, accountId, categoryId, type, customFrom, customTo])
   const accountName = new Map(accounts.map((a) => [a.id, a.name]))
   const categoryById = new Map(categories.map((c) => [c.id, c]))
 
@@ -59,7 +129,11 @@ export function TransactionsPage() {
         ? { from: customFrom, to: customTo }
         : rangeForPreset(preset, today)
 
-  const { data: transactions = [], isLoading } = useTransactions({
+  const {
+    data: transactions = [],
+    isLoading,
+    isError,
+  } = useTransactions({
     from: range?.from,
     to: range?.to,
     accountId: accountId || undefined,
@@ -71,8 +145,21 @@ export function TransactionsPage() {
     search: search || undefined,
   })
 
-  const runningExpenses = runningExpenseTotals(filtered)
-  const hasExpenses = filtered.some((tx) => tx.type === 'expense')
+  const offset = Math.min(page, Math.max(0, Math.ceil(filtered.length / 50) - 1)) * 50
+  const visible = filtered.slice(offset, offset + 50)
+  const chosen = visible.filter((tx) => selected.includes(tx.id))
+  const runningExpenses = runningExpenseTotals(filtered).slice(offset, offset + 50)
+  const goMonth = (n: number) => {
+    const next = shiftMonths(
+      { from: range?.from ?? isoDate(today), to: range?.from ?? isoDate(today) },
+      n,
+    )
+    setPreset('custom')
+    setCustomFrom(next.from)
+    setCustomTo(next.to)
+  }
+
+  const hasExpenses = visible.some((tx) => tx.type === 'expense')
 
   const listRef = useRef<HTMLUListElement>(null)
   const [listHeight, setListHeight] = useState(0)
@@ -87,34 +174,37 @@ export function TransactionsPage() {
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
+  }, [isLoading, accountLoading, categoryLoading])
 
   const onSubmit = (input: TransactionInput) => {
-    if (editing) {
-      const ruleId = editing.recurring_rule_id
-      const occurrenceDate = editing.date
-      updateTransaction
-        .mutateAsync({ id: editing.id, input })
-        .then(() => {
-          if (ruleId) {
+    const close = () => {
+      setShowForm(false)
+      setEditing(null)
+    }
+    if (!editing) {
+      createTransaction.mutate(input, { onSuccess: close })
+      return
+    }
+    const ruleId = editing.recurring_rule_id
+    updateTransaction.mutate(
+      { id: editing.id, input },
+      {
+        onSuccess: () => {
+          if (ruleId)
             createRecurringException.mutate({
               ruleId,
-              occurrenceDate,
+              occurrenceDate: editing.date,
               action: 'modified',
             })
-          }
-        })
-        .catch(console.error)
-    } else {
-      createTransaction.mutate(input)
-    }
-    setShowForm(false)
-    setEditing(null)
+          close()
+        },
+      },
+    )
   }
 
   const onDelete = (tx: Transaction) => {
     if (window.confirm(t('transactions.confirmDelete', { name: tx.description }))) {
-      deleteTransaction.mutate(tx.id)
+      deleteTransaction.mutate(tx.id, { onSuccess: () => setDeleted(tx) })
     }
   }
 
@@ -147,11 +237,41 @@ export function TransactionsPage() {
     )
   }
 
-  if (isLoading) return <p className="text-slate-500 dark:text-slate-400">{t('common.loading')}</p>
+  if (isError || accountError || categoryError)
+    return (
+      <p role="alert">
+        {t('tools.loadError')}{' '}
+        <button className="btn-secondary" onClick={() => location.reload()}>
+          {t('tools.retry')}
+        </button>
+      </p>
+    )
+  if (isLoading || accountLoading || categoryLoading)
+    return <p className="text-slate-500 dark:text-slate-400">{t('common.loading')}</p>
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      {[
+        bulk,
+        restore,
+        createTransaction,
+        updateTransaction,
+        deleteTransaction,
+        createRecurringException,
+      ].some((m) => m.isError) && <p role="alert">{t('tools.saveError')}</p>}
+      {deleted && (
+        <div role="status">
+          {deleted.description}{' '}
+          <button
+            className="btn-secondary"
+            disabled={restore.isPending}
+            onClick={() => restore.mutate(deleted, { onSuccess: () => setDeleted(null) })}
+          >
+            {t('tools.undo')}
+          </button>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2 items-center justify-between">
         <h1 className="text-2xl font-semibold tracking-tight">{t('transactions.title')}</h1>
         <div className="flex gap-2">
           <button
@@ -186,6 +306,9 @@ export function TransactionsPage() {
 
       {showForm && (
         <TransactionForm
+          saving={createTransaction.isPending || updateTransaction.isPending}
+          key={editing?.id ?? 'new'}
+          matches={plans.data?.filter((p) => p.kind === 'match')}
           accounts={accounts}
           categories={categories}
           initial={editing ?? undefined}
@@ -197,7 +320,28 @@ export function TransactionsPage() {
         />
       )}
 
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+      <div className="flex flex-wrap gap-2">
+        {[-1, 1].map((n) => (
+          <button
+            className="btn-secondary"
+            key={n}
+            onClick={() => {
+              goMonth(n)
+              setPage(0)
+              setSelected([])
+            }}
+          >
+            {n < 0 ? t('tools.prev') : t('tools.next')}
+          </button>
+        ))}
+      </div>
+      <div
+        onChangeCapture={() => {
+          setPage(0)
+          setSelected([])
+        }}
+        className="grid grid-cols-2 items-end gap-2 md:grid-cols-5"
+      >
         <select
           aria-label={t('transactions.periodLabel')}
           value={preset}
@@ -210,32 +354,20 @@ export function TransactionsPage() {
           <option value="all">{t('transactions.all')}</option>
           <option value="custom">{t('transactions.custom')}</option>
         </select>
-        <select
-          aria-label={t('transactions.accountLabel')}
+        <SearchSelect
+          items={accounts}
           value={accountId}
-          onChange={(e) => setAccountId(e.target.value)}
-          className="input"
-        >
-          <option value="">{t('transactions.allAccounts')}</option>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label={t('transactions.categoryLabel')}
+          label={t('transactions.accountLabel')}
+          all={t('transactions.allAccounts')}
+          onChange={setAccountId}
+        />
+        <SearchSelect
+          items={categories}
           value={categoryId}
-          onChange={(e) => setCategoryId(e.target.value)}
-          className="input"
-        >
-          <option value="">{t('transactions.allCategories')}</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+          label={t('transactions.categoryLabel')}
+          all={t('transactions.allCategories')}
+          onChange={setCategoryId}
+        />
         <select
           aria-label={t('transactions.typeLabel')}
           value={type}
@@ -257,7 +389,7 @@ export function TransactionsPage() {
       </div>
 
       {preset === 'custom' && (
-        <div className="card flex items-center gap-1.5 self-start px-3 py-2 text-sm">
+        <div className="card flex flex-wrap items-center gap-1.5 self-start px-3 py-2 text-sm">
           <span className="text-slate-400 dark:text-slate-500 text-xs">
             {t('transactions.fromLabel')}
           </span>
@@ -266,6 +398,9 @@ export function TransactionsPage() {
             type="month"
             value={customFrom.slice(0, 7)}
             onChange={(e) => {
+              if (!e.target.value) return
+              setSelected([])
+              setPage(0)
               setCustomFrom(`${e.target.value}-01`)
               if (e.target.value > customTo.slice(0, 7)) setCustomTo(lastDayOfMonth(e.target.value))
             }}
@@ -280,28 +415,105 @@ export function TransactionsPage() {
             type="month"
             min={customFrom.slice(0, 7)}
             value={customTo.slice(0, 7)}
-            onChange={(e) => setCustomTo(lastDayOfMonth(e.target.value))}
+            onChange={(e) => {
+              if (e.target.value) {
+                setSelected([])
+                setPage(0)
+                setCustomTo(lastDayOfMonth(e.target.value))
+              }
+            }}
             className="border-none bg-transparent text-sm outline-none"
           />
         </div>
       )}
 
+      {chosen.length > 0 && (
+        <form
+          className="flex flex-wrap gap-2 items-center"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const category = categoryById.get(String(new FormData(e.currentTarget).get('category')))
+            if (category && chosen.every((tx) => tx.type === category.type))
+              bulk.mutate(
+                { ids: chosen.map((tx) => tx.id), category },
+                { onSuccess: () => setSelected([]) },
+              )
+          }}
+        >
+          {chosen.length}
+          <select required name="category" aria-label={t('tools.bulk')} className="input sm:w-auto">
+            <option value="">{t('tools.bulk')}</option>
+            {categories
+              .filter((c) => c.type === chosen[0].type)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+          </select>
+          <button className="btn-primary" disabled={bulk.isPending}>
+            {t('transactionForm.save')}
+          </button>
+        </form>
+      )}
+      {filtered.length > 50 && (
+        <div className="flex gap-3 items-center">
+          <button
+            aria-label={t('tools.back')}
+            className="btn-secondary"
+            disabled={!offset}
+            onClick={() => {
+              setPage(offset / 50 - 1)
+              setSelected([])
+            }}
+          >
+            ←
+          </button>
+          {offset + 1}–{offset + visible.length} / {filtered.length}
+          <button
+            aria-label={t('tools.forward')}
+            className="btn-secondary"
+            disabled={offset + 50 >= filtered.length}
+            onClick={() => {
+              setPage(offset / 50 + 1)
+              setSelected([])
+            }}
+          >
+            →
+          </button>
+        </div>
+      )}
       <div className="flex items-start gap-2">
         <ul ref={listRef} className="min-w-0 flex-1 space-y-2">
-          {filtered.map((tx) => {
+          {visible.map((tx) => {
             const category = tx.category_id ? categoryById.get(tx.category_id) : undefined
             return (
               <li
                 key={tx.id}
-                className="card flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-sm"
+                className="card flex flex-wrap items-center justify-between gap-3 p-4 transition-shadow hover:shadow-sm"
               >
-                <div className="min-w-0">
+                {tx.type !== 'transfer' && !tx.recurring_rule_id && (
+                  <input
+                    type="checkbox"
+                    aria-label={t('tools.bulk') + ' ' + tx.description}
+                    disabled={!!chosen.length && chosen[0].type !== tx.type}
+                    checked={selected.includes(tx.id)}
+                    onChange={(e) =>
+                      setSelected(
+                        e.target.checked
+                          ? [...selected, tx.id]
+                          : selected.filter((id) => id !== tx.id),
+                      )
+                    }
+                  />
+                )}
+                <div className="min-w-0 flex-1 basis-36">
                   <p className="truncate font-medium">
                     {tx.description}
                     {tx.recurring_rule_id && (
                       <span
                         className="ml-1.5 text-xs text-brand-500 dark:text-brand-400"
-                        title="Transazione ricorrente"
+                        title={t('nav.recurring')}
                       >
                         🔄
                       </span>
@@ -325,10 +537,11 @@ export function TransactionsPage() {
                     )}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   {amountBadge(tx)}
                   <button
                     onClick={() => {
+                      window.scrollTo(0, 0)
                       setEditing(tx)
                       setShowForm(true)
                     }}
@@ -362,7 +575,8 @@ export function TransactionsPage() {
         </ul>
         {hasExpenses && (
           <ExpenseSlider
-            count={filtered.length}
+            key={offset + ':' + visible.length}
+            count={visible.length}
             runningExpenses={runningExpenses}
             listHeight={listHeight}
           />

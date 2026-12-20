@@ -62,3 +62,23 @@ describe('TransactionForm', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })
+
+it('suggests a category from a description and respects an explicit override', async () => {
+  render(
+    <TransactionForm
+      accounts={accounts}
+      categories={categories}
+      matches={[{ label: 'pizza', category_id: 'c1' }]}
+      onSubmit={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  )
+  const user = userEvent.setup()
+  const description = screen.getByLabelText(/descrizione/i)
+  const category = screen.getByLabelText(/^categoria/i)
+  await user.type(description, 'PIZZA')
+  expect(category).toHaveValue('c1')
+  await user.selectOptions(category, '')
+  await user.type(description, '!')
+  expect(category).toHaveValue('')
+})

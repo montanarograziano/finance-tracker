@@ -89,3 +89,5 @@ export interface RecurringException {
   action: RecurringExceptionAction
   created_at: string
 }
+
+export type Activity = Pick<Transaction, 'date' | 'type' | 'amount' | 'category_id'>

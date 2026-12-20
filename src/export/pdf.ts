@@ -3,6 +3,8 @@ import autoTable from 'jspdf-autotable'
 
 export interface ReportData {
   title: string
+  columns: string[]
+  total: string
   summary: { label: string; value: string }[]
   byCategory: { name: string; total: string }[]
   /** Rows of [date, description, category, account, amount] */
@@ -21,12 +23,12 @@ export function downloadReportPdf(data: ReportData, filename: string): void {
   })
 
   autoTable(doc, {
-    head: [['Categoria', 'Totale']],
+    head: [[data.columns[2], data.total]],
     body: data.byCategory.map((c) => [c.name, c.total]),
   })
 
   autoTable(doc, {
-    head: [['Data', 'Descrizione', 'Categoria', 'Conto', 'Importo']],
+    head: [data.columns],
     body: data.transactions,
   })
 

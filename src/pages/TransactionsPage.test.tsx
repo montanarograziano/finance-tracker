@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { isoDate } from '../domain/filters'
 import { TransactionsPage } from './TransactionsPage'
@@ -42,7 +42,11 @@ const transactions = [
   { ...baseTx, id: 't1', amount: 10, date: dayOne, description: 'Spesa vecchia' },
 ]
 
+vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ session: null }) }))
+vi.mock('../data/plans', () => ({ usePlans: () => ({ data: [] }) }))
 vi.mock('../data/hooks', () => ({
+  useRestoreTransaction: () => ({}),
+  useCategorize: () => ({}),
   useAccounts: () => ({ data: [account], isLoading: false }),
   useCategories: () => ({ data: [category], isLoading: false }),
   useTransactions: () => ({ data: transactions, isLoading: false }),
@@ -65,4 +69,22 @@ describe('TransactionsPage', () => {
     // The total 30,00 € is present, confirming slider renders for expense-only filters
     expect(screen.getByText((t) => t.replace(/\s+/g, ' ').trim() === '30,00 €')).toBeInTheDocument()
   })
+})
+
+it('only renders one page of transactions at a time', () => {
+  const extra = Array.from({ length: 49 }, (_, i) => ({
+    ...transactions[0],
+    id: String(i),
+    description: 'row ' + i,
+  }))
+  transactions.push(...extra)
+  try {
+    render(<TransactionsPage />)
+    expect(screen.queryByText('row 48')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Pagina successiva' }))
+    expect(screen.getByText('row 48')).toBeInTheDocument()
+    expect(screen.queryByText('Spesa recente')).not.toBeInTheDocument()
+  } finally {
+    transactions.splice(2)
+  }
 })

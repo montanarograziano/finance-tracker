@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { PreparedImportRow } from '../domain/importTransactions'
 import type { Account, Category } from '../lib/types'
-import { fetchAccountBalances, fetchNetWorthSeries } from './analytics'
+import { fetchActivity, fetchAccountBalances, fetchNetWorthSeries } from './analytics'
 import { executeImport } from './importer'
 import {
   createAccount,
@@ -19,6 +19,8 @@ import {
 } from './categories'
 import { listInvestments } from './investments'
 import {
+  restoreTransaction,
+  categorize,
   createTransaction,
   deleteRecurringFutureTransactions,
   deleteTransaction,
@@ -105,7 +107,7 @@ export function useUpdateAccount() {
 export function useDeleteAccount() {
   return useInvalidatingMutation(
     (id: string) => deleteAccount(id),
-    'accounts', 'account_balances', 'net_worth_series',
+    'plans','transactions','investments','recurring_rules','accounts', 'account_balances', 'net_worth_series',
   )
 }
 
@@ -123,7 +125,7 @@ export function useUpdateCategory() {
 }
 
 export function useDeleteCategory() {
-  return useInvalidatingMutation((id: string) => deleteCategory(id), 'categories')
+  return useInvalidatingMutation((id: string) => deleteCategory(id), 'categories','plans')
 }
 
 // ── Transaction mutations ─────────────────────────────────────────────────────
@@ -135,7 +137,7 @@ export function useCreateTransaction() {
   )
 }
 
-/** Spreadsheet import: creates missing accounts/categories, then batch-inserts rows. */
+/** Spreadsheet import: creates missing accounts/categories, atomically with rows. */
 export function useImportTransactions() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -144,11 +146,11 @@ export function useImportTransactions() {
       accounts,
       categories,
     }: {
-      rows: PreparedImportRow[]
+      rows: (PreparedImportRow & { id: string })[]
       accounts: Account[]
       categories: Category[]
     }) => executeImport(rows, accounts, categories),
-    onSuccess: () => {
+    onSettled: () => {
       ;['transactions', 'accounts', 'categories', 'account_balances', 'net_worth_series'].forEach(
         (k) => queryClient.invalidateQueries({ queryKey: [k] }),
       )
@@ -228,4 +230,22 @@ export function useDeleteRecurringFutureTransactions() {
       deleteRecurringFutureTransactions(ruleId, fromDate),
     'transactions', 'account_balances', 'net_worth_series',
   )
+}
+
+export function useActivity(accountId = '') {
+  return useQuery({
+    queryKey: ['transactions', 'monthly', accountId],
+    queryFn: () => fetchActivity(accountId),
+  })
+}
+
+export function useRestoreTransaction() {
+  return useInvalidatingMutation(
+    restoreTransaction,
+    'transactions', 'account_balances', 'net_worth_series',
+  )
+}
+
+export function useCategorize() {
+  return useInvalidatingMutation(categorize, 'transactions')
 }

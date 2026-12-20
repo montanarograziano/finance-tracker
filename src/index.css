@@ -122,3 +122,13 @@
     user-select: none;
   }
 }
+
+.money-blur,
+.kpi-value {
+  font-variant-numeric: tabular-nums;
+}
+progress {
+  accent-color: var(--color-brand-500);
+  width: 100%;
+  height: 0.6rem;
+}

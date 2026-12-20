@@ -18,14 +18,6 @@ export async function createAccount(input: AccountInput): Promise<void> {
   if (error) throw new Error(error.message)
 }
 
-/** Insert several accounts and return the created rows (used by import). */
-export async function createAccountsReturning(inputs: AccountInput[]): Promise<Account[]> {
-  if (inputs.length === 0) return []
-  const { data, error } = await supabase.from('accounts').insert(inputs).select()
-  if (error) throw new Error(error.message)
-  return data as Account[]
-}
-
 export async function updateAccount(id: string, input: AccountInput): Promise<void> {
   const { error } = await supabase.from('accounts').update(input).eq('id', id)
   if (error) throw new Error(error.message)

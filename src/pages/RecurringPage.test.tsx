@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { within, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { RecurringPage } from './RecurringPage'
 
@@ -65,7 +65,7 @@ describe('RecurringPage', () => {
   it('shows the rule with yearly and monthly equivalent amounts', () => {
     render(<RecurringPage />)
 
-    expect(screen.getByText('Abbonamento')).toBeInTheDocument()
+    expect(within(screen.getAllByRole('list')[0]).getByText('Abbonamento')).toBeInTheDocument()
     expect(screen.getByText(/annuale/i)).toBeInTheDocument()
     // €1.200,00/anno with monthly equivalent €100,00/mese
     expect(screen.getByText(/100/)).toBeInTheDocument()

@@ -19,10 +19,13 @@ interface Props {
 export function ImportTransactions({ accounts, categories, onClose }: Props) {
   const { t } = useTranslation()
   // Full unfiltered history: duplicate detection must not depend on the page's period filter.
-  const { data: transactions = [] } = useTransactions()
+  const { data: transactions = [], isPending, isError, isFetching } = useTransactions()
   const importMutation = useImportTransactions()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  const ids = useRef(new Map<number, string>())
+  const [reading, setReading] = useState(false)
+  const busy = reading || isPending || isFetching || isError || importMutation.isPending
   const [fileName, setFileName] = useState<string | null>(null)
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -30,6 +33,7 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
   const [importedCount, setImportedCount] = useState<number | null>(null)
 
   const onFile = async (file: File) => {
+    setReading(true)
     setFileError(null)
     setPlan(null)
     setImportedCount(null)
@@ -42,10 +46,13 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
         return
       }
       const nextPlan = buildImportPlan(raw, accounts, categories, transactions)
+      ids.current = new Map(nextPlan.rows.map((r) => [r.row, crypto.randomUUID()]))
       setPlan(nextPlan)
       setExcluded(new Set(nextPlan.rows.filter((r) => r.isDuplicate).map((r) => r.row)))
     } catch {
       setFileError(t('import.parseError'))
+    } finally {
+      setReading(false)
     }
   }
 
@@ -62,7 +69,7 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
 
   const onConfirm = () => {
     importMutation.mutate(
-      { rows: included, accounts, categories },
+      { rows: included.map((r) => ({ ...r, id: ids.current.get(r.row)! })), accounts, categories },
       { onSuccess: (count) => setImportedCount(count) },
     )
   }
@@ -72,7 +79,7 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
       <section className="card space-y-3 p-5">
         <h2 className="font-semibold tracking-tight">{t('import.title')}</h2>
         <p className="text-sm text-pos">{t('import.success', { count: importedCount })}</p>
-        <button onClick={onClose} className="btn-secondary">
+        <button disabled={importMutation.isPending} onClick={onClose} className="btn-secondary">
           {t('import.close')}
         </button>
       </section>
@@ -83,7 +90,11 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
     <section className="card space-y-4 p-5">
       <div className="flex items-center justify-between">
         <h2 className="font-semibold tracking-tight">{t('import.title')}</h2>
-        <button onClick={onClose} className="btn-secondary px-3 py-1.5">
+        <button
+          disabled={importMutation.isPending}
+          onClick={onClose}
+          className="btn-secondary px-3 py-1.5"
+        >
           {t('import.cancel')}
         </button>
       </div>
@@ -92,7 +103,9 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
       <p className="text-xs text-slate-400 dark:text-slate-500">{t('import.schemaHint')}</p>
 
       <div className="flex flex-wrap items-center gap-3">
+        {isError && <p role="alert">{t('tools.loadError')}</p>}
         <input
+          disabled={busy}
           ref={fileInputRef}
           type="file"
           accept=".csv,.xlsx,.xls"
@@ -104,7 +117,11 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
             e.target.value = ''
           }}
         />
-        <button onClick={() => fileInputRef.current?.click()} className="btn-primary">
+        <button
+          disabled={busy}
+          onClick={() => fileInputRef.current?.click()}
+          className="btn-primary"
+        >
           {t('import.chooseFile')}
         </button>
         {fileName && <span className="text-sm text-slate-500 dark:text-slate-400">{fileName}</span>}
@@ -207,7 +224,7 @@ export function ImportTransactions({ accounts, categories, onClose }: Props) {
               <div className="mt-3 flex items-center gap-3">
                 <button
                   onClick={onConfirm}
-                  disabled={included.length === 0 || importMutation.isPending}
+                  disabled={included.length === 0 || busy}
                   className="btn-primary"
                 >
                   {importMutation.isPending

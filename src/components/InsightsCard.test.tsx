@@ -25,7 +25,7 @@ function tx(partial: Partial<Transaction> & { date: string; amount: number }): T
 const state: { transactions: Transaction[] } = { transactions: [] }
 
 vi.mock('../data/hooks', () => ({
-  useTransactions: () => ({ data: state.transactions, isLoading: false }),
+  useActivity: () => ({ data: state.transactions, isLoading: false }),
   useCategories: () => ({
     data: [
       {

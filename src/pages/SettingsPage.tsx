@@ -1,10 +1,13 @@
+import { LedgerBackup } from '../components/LedgerBackup'
 import { useState, type SubmitEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTheme, type Theme } from '../lib/themeContext'
 import { useAuth } from '../auth/AuthContext'
-import { useAccounts, useCategories, useInvestments, useTransactions } from '../data/hooks'
+import { listAccounts } from '../data/accounts'
+import { listCategories } from '../data/categories'
+import { listTransactions } from '../data/transactions'
+import { listInvestments } from '../data/investments'
 import { transactionsToRows } from '../export/csv'
-import { downloadXlsx } from '../export/xlsx'
 import { isoDate } from '../domain/filters'
 
 export function SettingsPage() {
@@ -15,22 +18,33 @@ export function SettingsPage() {
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState(false)
   const { t, i18n } = useTranslation()
-  const { data: accounts = [] } = useAccounts()
-  const { data: categories = [] } = useCategories()
-  const { data: transactions = [] } = useTransactions()
-  const { data: investments = [] } = useInvestments()
-
-  const exportBackup = () =>
-    downloadXlsx(
-      [
-        { name: 'Conti', rows: accounts },
-        { name: 'Categorie', rows: categories },
-        { name: 'Transazioni', rows: transactionsToRows(transactions, accounts, categories) },
-        { name: 'Investimenti', rows: investments },
-      ],
-      `backup-finanze-${isoDate(new Date())}.xlsx`,
-    )
-
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState(false)
+  const exportBackup = async () => {
+    setExporting(true)
+    setExportError(false)
+    try {
+      const [accounts, categories, transactions, investments] = await Promise.all([
+        listAccounts(),
+        listCategories(),
+        listTransactions(),
+        listInvestments(),
+      ])
+      ;(await import('../export/xlsx')).downloadXlsx(
+        [
+          { name: 'Conti', rows: accounts },
+          { name: 'Categorie', rows: categories },
+          { name: 'Transazioni', rows: transactionsToRows(transactions, accounts, categories) },
+          { name: 'Investimenti', rows: investments },
+        ],
+        `backup-finanze-${isoDate(new Date())}.xlsx`,
+      )
+    } catch {
+      setExportError(true)
+    } finally {
+      setExporting(false)
+    }
+  }
   const themeOptions: { value: Theme; label: string }[] = [
     { value: 'light', label: t('settings.themeLight') },
     { value: 'dark', label: t('settings.themeDark') },
@@ -103,10 +117,12 @@ export function SettingsPage() {
 
       <section className="card space-y-3 p-5">
         <h2 className="font-semibold tracking-tight">{t('settings.backupSection')}</h2>
+        <LedgerBackup />
         <p className="text-sm text-slate-600 dark:text-slate-400">
           {t('settings.backupDescription')}
         </p>
-        <button onClick={exportBackup} className="btn-primary">
+        {exportError && <p role="alert">{t('tools.backupError')}</p>}
+        <button disabled={exporting} onClick={exportBackup} className="btn-primary">
           {t('settings.exportBackup')}
         </button>
       </section>

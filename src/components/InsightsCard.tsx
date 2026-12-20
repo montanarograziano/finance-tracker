@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useCategories, useTransactions } from '../data/hooks'
+import { useCategories, useActivity } from '../data/hooks'
 import { isoDate, lastDayOfMonth } from '../domain/filters'
 import { computeInsights, monthsWithExpenses } from '../domain/insights'
 import { formatEur, formatPct, sumAmounts } from '../lib/money'
@@ -63,14 +63,16 @@ function DeltaBadge({
  * same month; otherwise the card manages its own state.
  */
 export function InsightsCard({
+  accountId,
   month,
   onMonthChange,
 }: {
+  accountId?: string
   month?: string | null
   onMonthChange?: (month: string) => void
 } = {}) {
   const { t, i18n } = useTranslation()
-  const { data: transactions = [], isLoading } = useTransactions()
+  const { data: transactions = [], isLoading } = useActivity(accountId)
   const { data: categories = [] } = useCategories()
   const [internalMonth, setInternalMonth] = useState<string | null>(null)
   const controlled = month !== undefined
@@ -93,7 +95,9 @@ export function InsightsCard({
     return label.charAt(0).toUpperCase() + label.slice(1)
   }
 
-  const months = monthsWithExpenses(transactions)
+  const months = [
+    ...new Set([...monthsWithExpenses(transactions), ...(pickedMonth ? [pickedMonth] : [])]),
+  ].sort()
   const anchorMonth = pickedMonth ?? months[months.length - 1] ?? null
   const insights = anchorMonth ? computeInsights(transactions, anchorMonth) : null
 

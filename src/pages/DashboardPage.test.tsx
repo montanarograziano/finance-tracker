@@ -1,10 +1,11 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { isoDate } from '../domain/filters'
 import { DashboardPage } from './DashboardPage'
 
 const { state } = vi.hoisted(() => ({
-  state: { balances: [] as unknown[] },
+  state: { error: false, balances: [] as unknown[] },
 }))
 
 const account = {
@@ -43,17 +44,28 @@ const category = {
 }
 
 vi.mock('../data/hooks', () => ({
-  useAccountBalances: () => ({ data: state.balances, isLoading: false }),
+  useAccountBalances: () => ({ data: state.balances, isError: state.error, isLoading: false }),
   useNetWorthSeries: () => ({ data: [], isLoading: false }),
+  useActivity: () => ({
+    data: [{ ...expense, date: isoDate(new Date()).slice(0, 7) + '-01' }],
+  }),
   useTransactions: () => ({ data: [expense], isLoading: false }),
   useCategories: () => ({ data: [category], isLoading: false }),
 }))
 
 describe('DashboardPage', () => {
   beforeEach(() => {
+    state.error = false
     state.balances = [{ ...account, balance: 750 }]
   })
 
+  it('does not present a failed balances query as an empty account', () => {
+    state.balances = []
+    state.error = true
+    render(<DashboardPage />)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.queryByText(/il tuo account è pronto/i)).not.toBeInTheDocument()
+  })
   it('shows a welcome message with next steps when there are no accounts yet', () => {
     state.balances = []
     render(
@@ -86,10 +98,10 @@ describe('DashboardPage', () => {
 
   it('scopes the expenses-by-category pie to the shared Insights month', () => {
     render(<DashboardPage />)
-    // Fixture has one expense in 2026-07, so the shared month defaults to it
-    // and the pie header is labelled with that month (not the current month).
     const heading = screen.getByRole('heading', { name: /spese per categoria/i })
-    expect(heading.textContent).toMatch(/luglio 2026/i)
+    expect(heading.textContent?.toLowerCase()).toContain(
+      new Date().toLocaleDateString('it-IT', { month: 'long' }),
+    )
   })
 
   it('renders the three KPIs with privacy-blurred values', () => {

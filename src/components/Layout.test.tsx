@@ -50,11 +50,11 @@ describe('Layout mobile bottom bar', () => {
     expect(within(nav).queryByRole('link', { name: /impostazioni/i })).not.toBeInTheDocument()
   })
 
-  it('keeps all eight destinations in the desktop sidebar', () => {
+  it('keeps all nine destinations in the desktop sidebar', () => {
     renderLayout()
     const sidebar = screen.getByRole('navigation', { name: /navigazione laterale/i })
     const links = within(sidebar).getAllByRole('link')
-    expect(links).toHaveLength(8)
+    expect(links).toHaveLength(9)
   })
 
   it('opens the More sheet listing the secondary destinations', async () => {

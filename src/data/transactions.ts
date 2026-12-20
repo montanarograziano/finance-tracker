@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase'
-import type { Transaction, TransactionType } from '../lib/types'
+import type { Category, Transaction, TransactionType } from '../lib/types'
 
 export type TransactionInput = {
   account_id: string
@@ -31,6 +31,7 @@ export async function listTransactions(
       .from('transactions')
       .select('*')
       .order('date', { ascending: false })
+      .order('id')
       .range(offset, offset + PAGE - 1)
     if (filter.from) q = q.gte('date', filter.from)
     if (filter.to) q = q.lte('date', filter.to)
@@ -49,20 +50,6 @@ export async function listTransactions(
 export async function createTransaction(input: TransactionInput): Promise<void> {
   const { error } = await supabase.from('transactions').insert(input)
   if (error) throw new Error(error.message)
-}
-
-const INSERT_CHUNK = 500
-
-/**
- * Batch insert (spreadsheet import). Inserts in chunks; on failure throws
- * with the number of rows already inserted so the caller can report a
- * partial import instead of silently losing data.
- */
-export async function createTransactions(inputs: TransactionInput[]): Promise<void> {
-  for (let i = 0; i < inputs.length; i += INSERT_CHUNK) {
-    const { error } = await supabase.from('transactions').insert(inputs.slice(i, i + INSERT_CHUNK))
-    if (error) throw new Error(`${error.message} (${i} of ${inputs.length} rows inserted)`)
-  }
 }
 
 export async function updateTransaction(id: string, input: TransactionInput): Promise<void> {
@@ -86,4 +73,18 @@ export async function deleteRecurringFutureTransactions(
     .eq('recurring_rule_id', ruleId)
     .gte('date', fromDate)
   if (error) throw new Error(error.message)
+}
+
+export async function restoreTransaction(row: Transaction) {
+  const { error } = await supabase.from('transactions').insert(row)
+  if (error) throw error
+}
+export async function categorize({ ids, category }: { ids: string[]; category: Category }) {
+  const { error } = await supabase
+    .from('transactions')
+    .update({ category_id: category.id })
+    .in('id', ids)
+    .eq('type', category.type)
+    .is('recurring_rule_id', null)
+  if (error) throw error
 }

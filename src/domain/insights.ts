@@ -1,5 +1,5 @@
 import { fromCents, toCents } from '../lib/money'
-import type { Transaction } from '../lib/types'
+import type { Activity } from '../lib/types'
 import { monthOf } from './aggregations'
 
 export interface InsightsOptions {
@@ -54,7 +54,7 @@ export interface MonthlyInsights {
 }
 
 /** Distinct 'YYYY-MM' months containing at least one expense, ascending. */
-export function monthsWithExpenses(txs: Transaction[]): string[] {
+export function monthsWithExpenses(txs: Activity[]): string[] {
   const months = new Set<string>()
   for (const t of txs) if (t.type === 'expense') months.add(monthOf(t.date))
   return [...months].sort()
@@ -77,7 +77,7 @@ function monthsBack(anchor: string, n: number): string[] {
 }
 
 export function computeInsights(
-  txs: Transaction[],
+  txs: Activity[],
   anchorMonth: string,
   options?: Partial<InsightsOptions>,
 ): MonthlyInsights | null {

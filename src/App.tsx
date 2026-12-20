@@ -11,6 +11,7 @@ import { UpdatePasswordPage } from './auth/UpdatePasswordPage'
 import { Layout } from './components/Layout'
 import { useAuth } from './auth/useAuth'
 
+const PlanningPage = lazy(() => import('./pages/PlanningPage'))
 const AccountsPage = lazy(() =>
   import('./pages/AccountsPage').then(({ AccountsPage }) => ({ default: AccountsPage })),
 )
@@ -59,6 +60,7 @@ function QueryRoutes() {
               <Route path="categories" element={<CategoriesPage />} />
               <Route path="report" element={<ReportPage />} />
               <Route path="settings" element={<SettingsPage />} />
+              <Route path="planning" element={<PlanningPage />} />
               <Route path="simulation" element={<SimulationPage />} />
             </Route>
           </Route>

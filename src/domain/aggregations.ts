@@ -1,5 +1,5 @@
 import { fromCents, sumAmounts, toCents } from '../lib/money'
-import type { Transaction } from '../lib/types'
+import type { Activity } from '../lib/types'
 import { isoDate, lastDayOfMonth, type DateRange } from './filters'
 
 export function monthOf(dateIso: string): string {
@@ -11,7 +11,7 @@ export interface CategoryTotal {
   total: number
 }
 
-export function expensesByCategory(txs: Transaction[]): CategoryTotal[] {
+export function expensesByCategory(txs: Activity[]): CategoryTotal[] {
   const byCategory = new Map<string, number[]>()
   for (const tx of txs) {
     if (tx.type !== 'expense') continue
@@ -31,7 +31,7 @@ export function expensesByCategory(txs: Transaction[]): CategoryTotal[] {
  * newest row carries the grand total of the list. Income and transfer rows keep
  * the running value unchanged.
  */
-export function runningExpenseTotals(txs: Transaction[]): number[] {
+export function runningExpenseTotals(txs: Pick<Activity, 'type' | 'amount'>[]): number[] {
   const totals = new Array<number>(txs.length)
   let cents = 0
   for (let i = txs.length - 1; i >= 0; i--) {
@@ -47,7 +47,7 @@ export interface MonthlySummary {
   expense: number
 }
 
-export function incomeVsExpenseByMonth(txs: Transaction[]): MonthlySummary[] {
+export function incomeVsExpenseByMonth(txs: Activity[]): MonthlySummary[] {
   const byMonth = new Map<string, { income: number[]; expense: number[] }>()
   for (const tx of txs) {
     if (tx.type === 'transfer') continue
@@ -106,7 +106,7 @@ export interface MonthlyAverages {
  * Returns null when fewer than 2 complete months qualify.
  */
 export function monthlyAverages(
-  txs: Transaction[],
+  txs: Activity[],
   range: DateRange,
   today: Date,
 ): MonthlyAverages | null {

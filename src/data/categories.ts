@@ -20,14 +20,6 @@ export async function createCategory(input: CategoryInput): Promise<void> {
   if (error) throw new Error(error.message)
 }
 
-/** Insert several categories and return the created rows (used by import). */
-export async function createCategoriesReturning(inputs: CategoryInput[]): Promise<Category[]> {
-  if (inputs.length === 0) return []
-  const { data, error } = await supabase.from('categories').insert(inputs).select()
-  if (error) throw new Error(error.message)
-  return data as Category[]
-}
-
 export async function updateCategory(id: string, input: CategoryInput): Promise<void> {
   const { error } = await supabase.from('categories').update(input).eq('id', id)
   if (error) throw new Error(error.message)

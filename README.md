@@ -35,6 +35,15 @@ Many finance apps require bank credentials, subscriptions, or a vendor-controlle
 - 🌗 **Light, dark, and system themes** with a privacy toggle that obscures monetary values on screen
 - 🔐 **Authentication** — email/password or Google sign-in; Postgres row-level security isolates every user's records
 
+## Planning and backups
+
+Apply the migration in `supabase/migrations/20261219000000_finance_tools.sql` before updating an existing frontend. The dashboard, import, planning and backup features require it.
+
+- **Planning** tracks monthly expense limits and compares each savings goal with the linked account balance. The 30-day forecast combines scheduled and recorded future cash flows, excluding transfers. Annual costs assume recurring expenses continue at their current frequency.
+- **Reconciliation** compares a statement with the recorded balance, including future entries. It never writes an adjustment. Investment returns use manually entered total values and costs. They do not change account balances.
+- **Transactions** remembers filters for the browser session. Description rules suggest the longest matching phrase on new manual entries. A manual selection takes precedence. Select ordinary transactions of one type on a page to change their category together. Undo restores the latest deletion while the page remains open.
+- **Settings** exports a complete, unencrypted JSON ledger. Protect this file like a bank statement. Restore only trusted JSON files into a ledger with no accounts or plans. Identical root categories are reused when unambiguous. Existing categories remain. Excel exports are for analysis, and spreadsheet imports bring in transactions only.
+
 ## Architecture
 
 The React SPA talks directly to Supabase. Postgres row-level security and ownership-preserving foreign keys form the authorization boundary; there is no custom application server.

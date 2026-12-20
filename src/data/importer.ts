@@ -1,11 +1,7 @@
 import type { PreparedImportRow } from '../domain/importTransactions'
 import type { Account, Category, CategoryType } from '../lib/types'
-import { createAccountsReturning } from './accounts'
-import { createCategoriesReturning } from './categories'
-import { createTransactions, type TransactionInput } from './transactions'
-
-const DEFAULT_CATEGORY_COLOR = '#6d7178'
-const DEFAULT_CATEGORY_ICON = '🏷️'
+import { supabase } from '../lib/supabase'
+import type { TransactionInput } from './transactions'
 
 function must<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`import: unresolved ${what}`)
@@ -18,7 +14,7 @@ function must<T>(value: T | undefined, what: string): T {
  * Returns the number of transactions inserted.
  */
 export async function executeImport(
-  rows: PreparedImportRow[],
+  rows: (PreparedImportRow & { id: string })[],
   accounts: Account[],
   categories: Category[],
 ): Promise<number> {
@@ -45,23 +41,19 @@ export async function executeImport(
     }
   }
 
-  const createdAccounts = await createAccountsReturning(
-    [...neededAccounts.values()].map((name) => ({ name, type: 'other', initial_balance: 0 })),
-  )
-  for (const a of createdAccounts) accountId.set(a.name.trim().toLowerCase(), a.id)
+  const createdAccounts = [...neededAccounts].map(([key, name]) => {
+    const id = crypto.randomUUID()
+    accountId.set(key, id)
+    return { id, name }
+  })
+  const createdCategories = [...neededCategories].map(([key, c]) => {
+    const id = crypto.randomUUID()
+    categoryId.set(key, id)
+    return { id, ...c }
+  })
 
-  const createdCategories = await createCategoriesReturning(
-    [...neededCategories.values()].map((c) => ({
-      name: c.name,
-      type: c.type,
-      color: DEFAULT_CATEGORY_COLOR,
-      icon: DEFAULT_CATEGORY_ICON,
-      parent_id: null,
-    })),
-  )
-  for (const c of createdCategories) categoryId.set(c.name.trim().toLowerCase(), c.id)
-
-  const inputs: TransactionInput[] = rows.map((r) => ({
+  const inputs: (TransactionInput & { id: string })[] = rows.map((r) => ({
+    id: r.id,
     account_id: must(accountId.get(r.account.toLowerCase()), `account "${r.account}"`),
     category_id: r.category
       ? must(categoryId.get(r.category.toLowerCase()), `category "${r.category}"`)
@@ -77,6 +69,11 @@ export async function executeImport(
       : null,
   }))
 
-  await createTransactions(inputs)
+  const { error } = await supabase.rpc('import_ledger', {
+    new_accounts: createdAccounts,
+    new_categories: createdCategories,
+    entries: inputs,
+  })
+  if (error) throw new Error(error.message)
   return inputs.length
 }
