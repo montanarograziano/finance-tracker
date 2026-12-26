@@ -22,6 +22,17 @@ _Dark theme by default · English and Italian · Mobile-friendly_
 
 Many finance apps require bank credentials, subscriptions, or a vendor-controlled data store. Finance Tracker lets you deploy the frontend and connect it to your own Supabase project. It can run within the free tiers for modest personal use, subject to each provider's current limits.
 
+## Screenshots
+
+<img src="docs/readme/dashboard.png" width="820" alt="Dashboard in dark theme with net worth, yearly income and expenses, savings rate, spending insights, net worth trend, expenses by category and monthly income versus expenses">
+
+<p>
+  <img src="docs/readme/transactions.png" width="600" alt="Transactions page with period, account, category, type and text filters above a list of entries">
+  <img src="docs/readme/mobile.png" width="210" alt="The dashboard on a 390-pixel mobile screen with a bottom navigation bar">
+</p>
+
+_All names and amounts are invented sample data._
+
 ## Features
 
 - 📊 **Dashboard** — net worth trend, category spending, income versus expenses, and transaction drill-down
